@@ -19,3 +19,7 @@ Thumbs.db
 # Generated / temp
 *.xlsx
 *.log
+
+# Gmail OAuth2 credentials
+credentials.json
+token.json
