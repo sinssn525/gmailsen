@@ -9,7 +9,7 @@ from datetime import timedelta
 from tkinter import filedialog, messagebox, ttk
 
 from utils.contacts import load_contacts
-from utils.gmail_client import MAX_ATTACHMENT_SIZE, get_gmail_service, send_with_backoff
+from utils.gmail_client import MAX_ATTACHMENT_SIZE, send_with_backoff
 from utils.template import load_template, render_template
 
 FONT = ("Microsoft YaHei", 11)
@@ -19,13 +19,14 @@ FONT_SMALL = ("Microsoft YaHei", 10)
 class EmailSenderGUI:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Gmail 批量邮件发送器")
-        self.root.geometry("700x550")
+        self.root.title("Gmail 批量邮件发送器 (SMTP)")
+        self.root.geometry("700x600")
         self.root.resizable(False, False)
 
         self.contacts = []
         self.template_text = ""
-        self.service = None
+        self.sender_email = ""
+        self.app_password = ""
         self.attachments: list[str] = []
         self._pause_event = threading.Event()
         self._pause_event.set()
@@ -48,35 +49,45 @@ class EmailSenderGUI:
             row=0, column=0, columnspan=3, pady=(0, 15), sticky=tk.W
         )
 
+        # Sender email
+        ttk.Label(frame, text="发件人邮箱:", font=FONT).grid(row=1, column=0, sticky=tk.W, pady=5)
+        self.entry_sender = ttk.Entry(frame, width=45, font=FONT_SMALL)
+        self.entry_sender.grid(row=1, column=1, padx=5, columnspan=2, sticky=tk.W)
+
+        # App password
+        ttk.Label(frame, text="App Password:", font=FONT).grid(row=2, column=0, sticky=tk.W, pady=5)
+        self.entry_password = ttk.Entry(frame, width=45, font=FONT_SMALL, show="*")
+        self.entry_password.grid(row=2, column=1, padx=5, columnspan=2, sticky=tk.W)
+
         # Excel
-        ttk.Label(frame, text="联系人 Excel:", font=FONT).grid(row=1, column=0, sticky=tk.W, pady=5)
+        ttk.Label(frame, text="联系人 Excel:", font=FONT).grid(row=3, column=0, sticky=tk.W, pady=5)
         self.entry_excel = ttk.Entry(frame, width=45, font=FONT_SMALL)
-        self.entry_excel.grid(row=1, column=1, padx=5)
-        ttk.Button(frame, text="选择", command=self._pick_excel).grid(row=1, column=2)
+        self.entry_excel.grid(row=3, column=1, padx=5)
+        ttk.Button(frame, text="选择", command=self._pick_excel).grid(row=3, column=2)
 
         # Word
-        ttk.Label(frame, text="邮件模板 Word:", font=FONT).grid(row=2, column=0, sticky=tk.W, pady=5)
+        ttk.Label(frame, text="邮件模板 Word:", font=FONT).grid(row=4, column=0, sticky=tk.W, pady=5)
         self.entry_template = ttk.Entry(frame, width=45, font=FONT_SMALL)
-        self.entry_template.grid(row=2, column=1, padx=5)
-        ttk.Button(frame, text="选择", command=self._pick_template).grid(row=2, column=2)
+        self.entry_template.grid(row=4, column=1, padx=5)
+        ttk.Button(frame, text="选择", command=self._pick_template).grid(row=4, column=2)
 
         # Subject
-        ttk.Label(frame, text="邮件主题:", font=FONT).grid(row=3, column=0, sticky=tk.W, pady=5)
+        ttk.Label(frame, text="邮件主题:", font=FONT).grid(row=5, column=0, sticky=tk.W, pady=5)
         self.entry_subject = ttk.Entry(frame, width=45, font=FONT_SMALL)
-        self.entry_subject.grid(row=3, column=1, padx=5, columnspan=2, sticky=tk.W)
+        self.entry_subject.grid(row=5, column=1, padx=5, columnspan=2, sticky=tk.W)
 
         # Attachments
-        ttk.Label(frame, text="附件:", font=FONT).grid(row=4, column=0, sticky=tk.W, pady=5)
+        ttk.Label(frame, text="附件:", font=FONT).grid(row=6, column=0, sticky=tk.W, pady=5)
         attach_frame = ttk.Frame(frame)
-        attach_frame.grid(row=4, column=1, columnspan=2, sticky=tk.W)
+        attach_frame.grid(row=6, column=1, columnspan=2, sticky=tk.W)
         ttk.Button(attach_frame, text="添加", command=self._add_attachment).pack(side=tk.LEFT)
         ttk.Button(attach_frame, text="移除", command=self._remove_attachment).pack(side=tk.LEFT, padx=5)
         self.list_attachments = tk.Listbox(frame, width=50, height=3, font=FONT_SMALL)
-        self.list_attachments.grid(row=5, column=1, columnspan=2, sticky=tk.W, pady=5)
+        self.list_attachments.grid(row=7, column=1, columnspan=2, sticky=tk.W, pady=5)
 
         # Limits
         limit_frame = ttk.Frame(frame)
-        limit_frame.grid(row=6, column=0, columnspan=3, sticky=tk.W, pady=10)
+        limit_frame.grid(row=8, column=0, columnspan=3, sticky=tk.W, pady=10)
         ttk.Label(limit_frame, text="每日上限:", font=FONT).pack(side=tk.LEFT)
         self.spin_limit = ttk.Spinbox(limit_frame, from_=1, to=2000, width=8, font=FONT_SMALL)
         self.spin_limit.set(500)
@@ -91,7 +102,7 @@ class EmailSenderGUI:
         self.spin_max.pack(side=tk.LEFT, padx=5)
 
         ttk.Button(frame, text="下一步：预览", command=self._go_preview).grid(
-            row=7, column=0, columnspan=3, pady=25
+            row=9, column=0, columnspan=3, pady=25
         )
 
         # Warmup notice
@@ -100,7 +111,7 @@ class EmailSenderGUI:
             text="⚠️ 新账户建议首周每天不超过 10-20 封，逐步提升以降低被封风险。",
             font=FONT_SMALL,
             foreground="red",
-        ).grid(row=8, column=0, columnspan=3, sticky=tk.W)
+        ).grid(row=10, column=0, columnspan=3, sticky=tk.W)
 
     def _pick_excel(self):
         path = filedialog.askopenfilename(filetypes=[("Excel files", "*.xlsx")])
@@ -139,10 +150,15 @@ class EmailSenderGUI:
             del self.attachments[idx]
 
     def _go_preview(self):
+        sender_email = self.entry_sender.get().strip()
+        app_password = self.entry_password.get().strip()
         excel_path = self.entry_excel.get().strip()
         template_path = self.entry_template.get().strip()
         subject = self.entry_subject.get().strip()
 
+        if not sender_email or not app_password:
+            messagebox.showerror("输入错误", "请填写发件人邮箱和 App Password")
+            return
         if not excel_path or not template_path or not subject:
             messagebox.showerror("输入错误", "请填写所有必填项")
             return
@@ -161,6 +177,14 @@ class EmailSenderGUI:
             self.template_text = load_template(template_path)
         except Exception as e:
             messagebox.showerror("读取失败", f"读取模板失败:\n{e}")
+            return
+
+        if not self.template_text.strip():
+            messagebox.showwarning(
+                "模板为空",
+                "未从模板文件中读取到任何文本内容。\n"
+                "请检查文件是否正确，或尝试将内容放在普通段落中。",
+            )
             return
 
         min_interval = int(self.spin_min.get())
@@ -187,6 +211,11 @@ class EmailSenderGUI:
                 f"目前仅支持: %NAME%, %COMPANY%, %COUNTRY%",
             )
 
+        self.sender_email = sender_email
+        self.app_password = app_password
+        self.subject = subject
+        self._min_interval = min_interval
+        self._max_interval = max_interval
         self._build_preview_page()
 
     def _build_preview_page(self):
@@ -200,13 +229,22 @@ class EmailSenderGUI:
         )
 
         preview_body = render_template(self.template_text, self.contacts[0])
-        info = f"收件人: {self.contacts[0]['email']}\n姓名: {self.contacts[0]['name']}\n\n"
+        info = f"发件人: {self.sender_email}\n"
+        info += f"收件人: {self.contacts[0]['email']}\n姓名: {self.contacts[0]['name']}\n\n"
         if self.attachments:
             info += f"附件: {', '.join(self.attachments)}\n\n"
-        info += f"主题: {self.entry_subject.get().strip()}\n{'-'*40}\n{preview_body}"
+        info += f"主题: {self.subject}\n{'-'*40}\n{preview_body}"
 
-        text = tk.Text(frame, wrap=tk.WORD, font=FONT_SMALL, height=18)
-        text.pack(fill=tk.BOTH, expand=True)
+        text_frame = ttk.Frame(frame)
+        text_frame.pack(fill=tk.BOTH, expand=True)
+
+        text = tk.Text(text_frame, wrap=tk.WORD, font=FONT_SMALL, height=18)
+        scrollbar = ttk.Scrollbar(text_frame, command=text.yview)
+        text.config(yscrollcommand=scrollbar.set)
+
+        text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
         text.insert(tk.END, info)
         text.config(state=tk.DISABLED)
 
@@ -220,11 +258,6 @@ class EmailSenderGUI:
         )
 
     def _go_send(self):
-        try:
-            self.service = get_gmail_service()
-        except Exception as e:
-            messagebox.showerror("认证失败", f"Gmail 认证失败:\n{e}")
-            return
         self._build_send_page()
         self._stop_flag = False
         self._pause_event.set()
@@ -298,9 +331,9 @@ class EmailSenderGUI:
         success_count = 0
         fail_count = 0
         start_time = time.time()
-        min_interval = int(self.spin_min.get())
-        max_interval = int(self.spin_max.get())
-        subject = self.entry_subject.get().strip()
+        min_interval = self._min_interval
+        max_interval = self._max_interval
+        subject = self.subject
         attachments = self.attachments or None
 
         for idx, contact in enumerate(self.contacts, start=1):
@@ -313,7 +346,8 @@ class EmailSenderGUI:
 
             body = render_template(self.template_text, contact)
             result = send_with_backoff(
-                self.service,
+                sender_email=self.sender_email,
+                app_password=self.app_password,
                 to=contact["email"],
                 subject=subject,
                 body=body,

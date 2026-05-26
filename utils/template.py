@@ -2,9 +2,16 @@ from docx import Document
 
 
 def load_template(docx_path: str) -> str:
-    """读取 Word 文档，返回纯文本内容。"""
+    """读取 Word 文档，返回纯文本内容（同时读取段落和表格）。保留空行。"""
     doc = Document(docx_path)
-    paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+    paragraphs = [p.text for p in doc.paragraphs]
+
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for p in cell.paragraphs:
+                    paragraphs.append(p.text)
+
     return "\n".join(paragraphs)
 
 

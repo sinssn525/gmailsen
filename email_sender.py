@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timedelta
 
 from utils.contacts import load_contacts
-from utils.gmail_client import get_gmail_service, send_with_backoff
+from utils.gmail_client import send_with_backoff
 from utils.template import load_template, render_template
 
 DEFAULT_DAILY_LIMIT = 500
@@ -14,10 +14,12 @@ DEFAULT_MAX_INTERVAL = 90
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Gmail 批量邮件发送工具")
+    parser = argparse.ArgumentParser(description="Gmail 批量邮件发送工具 (SMTP)")
     parser.add_argument("--contacts", "-c", required=True, help="联系人 Excel 文件路径")
     parser.add_argument("--template", "-t", required=True, help="邮件模板 Word 文件路径")
     parser.add_argument("--subject", "-s", required=True, help="邮件主题")
+    parser.add_argument("--sender", "-f", required=True, help="发件人 Gmail 邮箱")
+    parser.add_argument("--password", "-p", required=True, help="Gmail App Password")
     parser.add_argument(
         "--attachments", "-a", nargs="*", default=[], help="附件路径（最多 3 个）"
     )
@@ -47,10 +49,11 @@ def validate_args(args) -> list[str]:
     return errors
 
 
-def print_preview(contact: dict, body: str, subject: str, attachments: list[str]):
+def print_preview(contact: dict, body: str, subject: str, attachments: list[str], sender: str):
     print("\n" + "=" * 50)
     print("【邮件预览】（基于第一位联系人）")
     print("=" * 50)
+    print(f"发件人: {sender}")
     print(f"收件人: {contact['email']}")
     print(f"主题:   {subject}")
     if attachments:
@@ -104,7 +107,7 @@ def main():
         sys.exit(1)
 
     preview_body = render_template(template_text, contacts[0])
-    print_preview(contacts[0], preview_body, args.subject, args.attachments)
+    print_preview(contacts[0], preview_body, args.subject, args.attachments, args.sender)
     print_warmup_notice()
 
     if not args.yes:
@@ -112,13 +115,6 @@ def main():
         if confirm.strip().lower() != "yes":
             print("已取消发送。")
             sys.exit(0)
-
-    try:
-        print("正在连接 Gmail...")
-        service = get_gmail_service()
-    except Exception as e:
-        print(f"Gmail 认证失败: {e}", file=sys.stderr)
-        sys.exit(1)
 
     success_count = 0
     fail_count = 0
@@ -131,7 +127,8 @@ def main():
     for idx, contact in enumerate(contacts, start=1):
         body = render_template(template_text, contact)
         result = send_with_backoff(
-            service,
+            sender_email=args.sender,
+            app_password=args.password,
             to=contact["email"],
             subject=args.subject,
             body=body,

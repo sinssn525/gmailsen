@@ -23,3 +23,15 @@ Thumbs.db
 # Gmail OAuth2 credentials
 credentials.json
 token.json
+
+# Local / temp files
+.claude/
+.claude-flow/
+.mcp.json
+11.png
+22.png
+=0.2.0
+=1.0.0
+=2.100.0
+limit
+str
